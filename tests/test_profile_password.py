@@ -1,11 +1,12 @@
 """Профиль покупателя и смена пароля в Juice Shop."""
 
 from base64 import b64decode
+from dataclasses import replace
 
 import pytest
 from playwright.sync_api import Page, expect
 
-from tests.shop import Account, open_menu_item
+from tests.shop import Account, check_email, login, logout, open_menu_item, open_privacy
 
 
 def open_profile(page: Page) -> None:
@@ -87,3 +88,42 @@ def test_p04_replace_username(page: Page, signed_in: Account, step) -> None:
     with step("Обновить профиль и убедиться, что осталось только второе имя"):
         check_saved_name(page, second_name)
         expect(page.get_by_role("article").get_by_text(first_name, exact=True)).to_have_count(0)
+
+
+def submit_password_change(page: Page, *, current: str, new: str) -> None:
+    open_privacy(page, "Go to change password page")
+    page.get_by_label("Field to enter the current password").fill(current)
+    page.get_by_label("Field for the new password").fill(new)
+    page.get_by_label("Field to repeat the new password").fill(new)
+    page.get_by_role("button", name="Button to confirm the change").click()
+
+
+@pytest.mark.case("S01", "Вход с новым паролем после смены пароля")
+def test_s01_change_password(page: Page, signed_in: Account, step) -> None:
+    updated = replace(signed_in, password="Updated!2026")
+    with step("Указать текущий пароль и дважды ввести новый пароль"):
+        submit_password_change(page, current=signed_in.password, new=updated.password)
+
+    with step("Проверить подтверждение смены пароля"):
+        expect(page.get_by_role("status")).to_have_text("Your password was successfully changed.")
+
+    with step("Выйти и войти с новым паролем"):
+        logout(page)
+        login(page, updated)
+
+    with step("Сверить почту в меню с исходной почтой покупателя"):
+        check_email(page, signed_in)
+
+
+@pytest.mark.case("S04", "Отказ в смене пароля при неверном текущем пароле")
+def test_s04_incorrect_current_password(page: Page, signed_in: Account, step) -> None:
+    with step("Указать неверный текущий пароль и два одинаковых новых значения"):
+        submit_password_change(page, current="Incorrect!2026", new="Updated!2026")
+
+    with step("Проверить ошибку текущего пароля"):
+        expect(page.get_by_role("alert")).to_have_text("Current password is not correct.")
+
+    with step("Выйти и проверить, что исходный пароль продолжает действовать"):
+        logout(page)
+        login(page, signed_in)
+        check_email(page, signed_in)
