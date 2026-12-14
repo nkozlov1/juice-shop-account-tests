@@ -177,13 +177,26 @@ document.addEventListener("DOMContentLoaded", () => {
   const detail = root.querySelector("#detail");
   const nav = root.querySelector("nav");
   const heading = root.querySelector("h1");
-  for (const result of Object.values(data.tests).flat()) {
+  const failures = ["Error", "Failed", "XPassed"];
+
+  function caseResult(rows) {
+    // pytest-html хранит результаты фаз одного nodeid вместе. У call уже есть
+    // общая длительность и вложения, а ошибка teardown записана отдельной строкой.
+    const main = rows.find(row => row.result !== "Rerun") || rows[0];
+    const failure = failures.find(status => rows.some(row => row.result === status));
+    const logs = rows.filter(row => row.result !== "Passed" && row.log).map(row => row.log);
+    return {...main, result: failure || rows.at(-1).result, log: logs.join("\n\n")};
+  }
+
+  for (const rows of Object.values(data.tests)) {
+    if (!rows.length) continue;
+    const result = caseResult(rows);
     const line = document.createElement("tr");
     line.innerHTML = result.resultsTableRow.join("");
     const name = line.querySelector(".col-testId").textContent;
     const code = name.match(/^([APSDO])\d+(?= · )/)?.[0];
     const group = suites[code?.[0]] || "Другие проверки";
-    const state = result.result === "Passed" ? "ok" : ["Failed", "Error", "XPassed"].includes(result.result) ? "bad" : "other";
+    const state = result.result === "Passed" ? "ok" : failures.includes(result.result) ? "bad" : "other";
     const row = document.createElement("a");
     row.className = "case";
     const key = code && !cases.some(c => c.key === code) ? code : "test-" + cases.length;
