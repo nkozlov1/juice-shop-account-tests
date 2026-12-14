@@ -1,7 +1,12 @@
 """Изоляция пользователей и шаги в отчёте pytest-html."""
 
+import sys
 from contextlib import contextmanager
+from datetime import datetime
 from html import escape
+from itertools import count
+from pathlib import Path
+from time import perf_counter
 
 import pytest
 import pytest_html
@@ -28,18 +33,33 @@ def page(context, base_url) -> Page:
 
 @pytest.fixture
 def step(request, page):
+    """Единая нумерация подготовки и действий теста в HTML, JUnit и Trace Viewer."""
+    numbers = count(1)
+    tracing = page.context.tracing
+
     @contextmanager
-    def record(title: str):
-        page.context.tracing.group(title)
+    def group(title, location):
+        tracing.group(title, location=location)
+        started = perf_counter()
+        status = "Ошибка"
         try:
             yield
-        except Exception:
-            request.node.user_properties.append(("step", f"Ошибка — {title}"))
+            status = "Пройдено"
+        except pytest.skip.Exception:
+            status = "Пропущено"
             raise
-        else:
-            request.node.user_properties.append(("step", f"Пройдено — {title}"))
         finally:
-            page.context.tracing.group_end()
+            ms = round((perf_counter() - started) * 1000)
+            source = f"{Path(location['file']).name}:{location['line']}"
+            request.node.user_properties.append(("step", f"{title} — {status} — {ms} мс"))
+            request.node.stash.setdefault(STEPS, []).append((title, status, ms, source))
+            tracing.group_end()
+
+    def record(title: str):
+        # Привязываем группу к строке with step(...) в сценарии, а не к contextlib.
+        caller = sys._getframe(1)
+        location = {"file": caller.f_code.co_filename, "line": caller.f_lineno}
+        return group(f"{next(numbers)}. {title}", location)
 
     return record
 
@@ -63,28 +83,54 @@ def signed_in(page: Page, registered: Account, step) -> Account:
     return registered
 
 
+STEPS = pytest.StashKey[list[tuple[str, str, int, str]]]()
+START = pytest.StashKey[float]()
+
+
+def pytest_configure(config):
+    config.stash[START] = perf_counter()
+
+
+def pytest_html_duration_format(duration):
+    return f"{round(duration * 1000)} ms"
+
+
 def pytest_html_report_title(report):
-    report.title = "Практическая работа 7 — аккаунт Juice Shop"
+    report.title = "Практическая работа 7 — тестирование аккаунта Juice Shop"
+
+
+def pytest_html_results_summary(prefix, session):
+    template = Path(__file__).with_name("report.html").read_text(encoding="utf-8")
+    elapsed = perf_counter() - session.config.stash[START]
+    stamp = datetime.now().strftime("%d.%m.%Y, %H:%M:%S")
+    seconds = f"{elapsed:.1f}".replace(".", ",")
+    prefix.append(template.replace("{{run}}", f"{stamp} · Время прогона {seconds} с"))
 
 
 @pytest.hookimpl(wrapper=True)
 def pytest_runtest_makereport(item, call):
     report = yield
     case = item.get_closest_marker("case")
-    if not case:
-        return report
-    report.case_title = " · ".join(case.args)
-    if report.when == "call" or report.failed:
-        steps = [escape(text) for key, text in report.user_properties if key == "step"]
-        extras = getattr(report, "extras", [])
+    if case:
+        report.case_title = " · ".join(case.args)
+    if report.when == "call" or (report.when == "setup" and not report.passed):
+        steps = item.stash.get(STEPS, [])
         if steps:
-            extras.append(
-                pytest_html.extras.html("<ol>" + "".join(f"<li>{s}</li>" for s in steps) + "</ol>")
+            rows = "".join(
+                f'<li data-ms="{ms}"><span>{escape(title)}</span> '
+                f"<small>{escape(source)}</small> <b>{status}</b> <time>{ms} мс</time></li>"
+                for title, status, ms, source in steps
             )
-        report.extras = extras
+            report.extras = [
+                *getattr(report, "extras", []),
+                pytest_html.extras.html(f'<ul class="steps">{rows}</ul>'),
+            ]
     return report
 
 
 def pytest_html_results_table_row(report, cells):
     if title := getattr(report, "case_title", None):
         cells[1] = f'<td class="col-testId">{escape(title)}</td>'
+    file, line, _ = report.location
+    source = f"{Path(file).name}:{line + 1}" if line is not None else file
+    cells[3] = cells[3].replace("</td>", f' <small class="source">{escape(source)}</small></td>')

@@ -1,0 +1,205 @@
+<!-- Встраивается в pytest-html. Исходная таблица остаётся доступной для диагностики. -->
+<style>
+body.overview { margin: 0; min-width: 0; color-scheme: dark; background: #121212; }
+body.overview > :not(#account-report), body:not(.overview) > #account-report { display: none; }
+
+#account-report {
+  max-width: 976px; margin: auto; padding: 24px; color: #c9d1d9; font: 14px/1.5 -apple-system,
+  BlinkMacSystemFont, "Segoe UI", sans-serif; font-variant-numeric: tabular-nums; overflow-wrap: anywhere;
+}
+#account-report h1 { font-size: clamp(22px, 3.2vw, 32px); font-weight: 400; color: inherit; margin: 4px 0 16px; }
+#account-report header, #account-report nav { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; }
+#account-report header { justify-content: space-between; color: #9da7b3; }
+#account-report input { flex: 1; min-width: 120px; padding: 7px 12px; background: transparent; }
+#account-report input, #account-report button, #account-report .suite {
+  border: 1px solid #30363d; border-radius: 6px; color: inherit; font: inherit;
+}
+#account-report button { background: #161b22; padding: 7px 12px; cursor: pointer; }
+#account-report button:hover, #account-report button[aria-pressed=true] { background: #243246; border-color: #58a6ff; }
+#account-report nav { margin-bottom: 14px; gap: 6px; }
+#account-report .suite { overflow: hidden; margin: 0 0 14px; }
+#account-report summary { cursor: pointer; list-style: none; display: flex; gap: 10px; align-items: baseline; padding: 8px 12px; }
+#account-report summary::-webkit-details-marker { display: none; }
+#account-report .suite > summary { background: #161b22; font-weight: 600; }
+#account-report .suite > summary::before { content: "›"; font: 20px/1 sans-serif; color: #9da7b3; align-self: center; }
+#account-report .suite[open] > summary::before { transform: rotate(90deg); }
+#account-report .case { border-top: 1px solid #30363d; }
+#account-report .case > summary:hover, #account-report .case[open] > summary { background: #161b22; }
+#account-report .case strong { font-size: 16px; font-weight: 600; }
+#account-report time { margin-left: auto; white-space: nowrap; flex-shrink: 0; }
+#account-report small { display: block; font-size: 14px; color: #9da7b3; margin-top: 2px; }
+#account-report a { color: #79c0ff; display: inline-block; margin-left: 14px; text-decoration: none; }
+#account-report a:hover { text-decoration: underline; }
+#account-report .ok { color: #3fb950; }
+#account-report .bad { color: #ff7b72; }
+#account-report .other { color: #e3b341; }
+#account-report .steps { padding: 4px 16px 8px 36px; margin: 0; }
+#account-report li { display: grid; grid-template-columns: 14px 1fr 100px 70px; gap: 8px; align-items: center; padding: 7px 0; }
+#account-report li small { display: inline; font-size: 13px; margin-left: 6px; }
+#account-report .track { height: 12px; border-radius: 3px; background: #1c2128; overflow: hidden; }
+#account-report .track i { display: block; height: 100%; background: #9e6037; min-width: 1px; }
+#account-report .evidence { margin: 8px 32px 16px; }
+#account-report .evidence summary { color: #79c0ff; display: list-item; }
+#account-report pre { white-space: pre-wrap; max-height: 360px; overflow: auto; }
+#account-report img { max-width: 100%; }
+@media (max-width: 660px) {
+  #account-report { padding: 14px; }
+  #account-report input { flex-basis: 100%; }
+  #account-report li { grid-template-columns: 12px minmax(0, 1fr) 58px; }
+  #account-report li small, #account-report a { display: block; margin-left: 0; }
+  #account-report .track { display: none; }
+  #account-report .steps { padding-left: 14px; }
+  #account-report .case strong { font-size: 14px; }
+}
+</style>
+<template id="account-template">
+  <main id="account-report" lang="ru">
+    <header><span>{{run}}</span><button>Технический отчёт pytest</button></header>
+    <h1></h1>
+    <nav><input type="search" aria-label="Поиск по тестам" placeholder="Поиск по коду, тесту или шагу"></nav>
+    <div id="no-matches" hidden>Нет подходящих результатов</div>
+  </main>
+</template>
+<script>
+document.addEventListener("DOMContentLoaded", () => {
+  // Читаем все результаты, включая скрытые фильтрами исходной таблицы pytest-html.
+  const data = JSON.parse(document.querySelector("#data-container").dataset.jsonblob);
+  const root = document.querySelector("#account-template").content.querySelector("main");
+  root.querySelector("h1").textContent = data.title;
+  const suites = {A: "Авторизация", P: "Профиль", S: "Безопасность", D: "Персональные данные", O: "Заказы и оплата"};
+  const labels = {Passed: "Пройдено", Failed: "Падение", Error: "Ошибка", Skipped: "Пропущено",
+    XPassed: "Неожиданный успех", XFailed: "Ожидаемое падение", Rerun: "Повтор"};
+  const cases = [];
+
+  function add(parent, tag, text = "", style = "") {
+    const node = document.createElement(tag);
+    node.textContent = text;
+    node.className = style;
+    parent.append(node);
+    return node;
+  }
+
+  function mark(parent, state, title) {
+    const icon = add(parent, "span", {ok: "✓", bad: "✕", other: "–"}[state], state);
+    icon.title = title;
+    icon.setAttribute("aria-label", title);
+  }
+
+  function duration(ms) {
+    return ms < 1000 ? ms + " мс" : (ms / 1000).toFixed(2).replace(".", ",") + " с";
+  }
+
+  function showSteps(row, content) {
+    const template = document.createElement("template");
+    template.innerHTML = content;
+    const steps = template.content.querySelector("ul.steps");
+    if (!steps) return;
+    const total = [...steps.children].reduce((sum, li) => sum + Number(li.dataset.ms), 0) || 1;
+    let elapsed = 0;
+    for (const li of steps.children) {
+      const ms = Number(li.dataset.ms);
+      const status = li.querySelector("b").textContent;
+      const title = li.querySelector("span");
+      title.append(li.querySelector("small"));
+      li.replaceChildren();
+      if (status !== "Пройдено") title.prepend(status + " · ");
+      mark(li, status === "Пройдено" ? "ok" : status === "Ошибка" ? "bad" : "other", status);
+      li.append(title);
+      const bar = add(add(li, "span", "", "track"), "i");
+      bar.style.marginLeft = elapsed / total * 100 + "%";
+      bar.style.width = ms / total * 100 + "%";
+      elapsed += ms;
+      add(li, "time", duration(ms));
+    }
+    row.append(steps);
+  }
+
+  for (const result of Object.values(data.tests).flat()) {
+    const line = document.createElement("tr");
+    line.innerHTML = result.resultsTableRow.join("");
+    const name = line.querySelector(".col-testId").textContent;
+    const group = suites[name.match(/^([APSDO])\d+ · /)?.[1]] || "Другие проверки";
+    const state = result.result === "Passed" ? "ok" : ["Failed", "Error", "XPassed"].includes(result.result) ? "bad" : "other";
+    const row = document.createElement("details");
+    row.className = "case";
+    row.open = state === "bad";
+    const summary = add(row, "summary");
+    mark(summary, state, labels[result.result] || result.result);
+    const info = add(summary, "span");
+    add(info, "strong", name);
+    const source = add(info, "small", line.querySelector(".source")?.textContent || "");
+    if (state !== "ok") source.append(" · " + (labels[result.result] || result.result));
+    add(summary, "time", duration(parseInt(result.duration, 10)));
+    for (const extra of result.extras) {
+      if (extra.format_type === "html") showSteps(row, extra.content);
+      if (extra.format_type === "url" && extra.name === "Trace") {
+        const link = add(source, "a", "Скачать трейс");
+        link.href = extra.content;
+        link.download = "";
+      }
+      if (extra.format_type === "image") {
+        const panel = add(row, "details", "", "evidence");
+        add(panel, "summary", "Скриншот");
+        const img = add(panel, "img");
+        img.alt = "Скриншот браузера";
+        img.src = extra.content;
+      }
+    }
+    if (state !== "ok" && result.log) {
+      const panel = add(row, "details", "", "evidence");
+      add(panel, "summary", "Диагностика pytest");
+      const log = document.createElement("template");
+      log.innerHTML = result.log;
+      add(panel, "pre", log.content.textContent);
+    }
+    cases.push({group, state, name, row});
+  }
+
+  cases.sort((a,b) => Number(b.state === "bad") - Number(a.state === "bad") || a.name.localeCompare(b.name));
+  for (const group of [...Object.values(suites), "Другие проверки"]) {
+    const entries = cases.filter(c => c.group === group);
+    if (!entries.length) continue;
+    const section = add(root, "details", "", "suite");
+    section.open = true;
+    add(section, "summary", group);
+    for (const entry of entries) section.append(entry.row);
+  }
+
+  const nav = root.querySelector("nav");
+  const input = nav.querySelector("input");
+  let selected = "";
+  function filter() {
+    const query = input.value.toLowerCase().trim();
+    for (const {row, group, state} of cases) {
+      row.hidden = (selected && state !== selected) || !(group + " " + row.textContent).toLowerCase().includes(query);
+    }
+    for (const section of root.querySelectorAll(".suite")) {
+      section.hidden = !section.querySelector(".case:not([hidden])");
+    }
+    root.querySelector("#no-matches").hidden = cases.some(c => !c.row.hidden);
+  }
+  input.oninput = filter;
+  for (const [state, label] of Object.entries({"": "Все", ok: "Пройдено", bad: "Ошибки", other: "Прочие"})) {
+    const count = cases.filter(c => !state || state === c.state).length;
+    if (!count && state === "other") continue;
+    const button = add(nav, "button", label + " " + count);
+    button.setAttribute("aria-pressed", state === selected);
+    button.onclick = () => {
+      selected = state;
+      for (const b of nav.querySelectorAll("button")) b.setAttribute("aria-pressed", b === button);
+      filter();
+    };
+  }
+  filter();
+  const back = document.createElement("button");
+  back.id = "back-to-report";
+  back.textContent = "← К сценариям";
+  back.onclick = root.querySelector("header button").onclick = () => document.body.classList.toggle("overview");
+  const viewport = document.createElement("meta");
+  viewport.name = "viewport";
+  viewport.content = "width=device-width, initial-scale=1";
+  document.head.append(viewport);
+  document.body.prepend(root, back);
+  document.body.classList.add("overview");
+});
+</script>
