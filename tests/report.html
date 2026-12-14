@@ -188,13 +188,15 @@ document.addEventListener("DOMContentLoaded", () => {
     return {...main, result: failure || rows.at(-1).result, log: logs.join("\n\n")};
   }
 
-  for (const rows of Object.values(data.tests)) {
+  for (const [nodeid, rows] of Object.entries(data.tests)) {
     if (!rows.length) continue;
     const result = caseResult(rows);
     const line = document.createElement("tr");
     line.innerHTML = result.resultsTableRow.join("");
-    const name = line.querySelector(".col-testId").textContent;
-    const code = name.match(/^([APSDO])\d+(?= · )/)?.[0];
+    const title = line.querySelector(".col-testId").textContent;
+    const code = title.match(/^([APSDO])\d+(?= · )/)?.[0];
+    const params = nodeid.match(/\[(.+)\]$/)?.[1];
+    const name = code && params && params !== "chromium" ? title + " [" + params + "]" : title;
     const group = suites[code?.[0]] || "Другие проверки";
     const state = result.result === "Passed" ? "ok" : failures.includes(result.result) ? "bad" : "other";
     const row = document.createElement("a");
@@ -231,9 +233,10 @@ document.addEventListener("DOMContentLoaded", () => {
     const links = add(detail, "header");
     add(links, "a", "← Все тесты").href = "#list";
     add(links, "span", group);
-    const index = cases.indexOf(current);
-    if (index > 0) add(links, "a", "‹ Предыдущий").href = cases[index-1].row.hash;
-    if (index+1 < cases.length) add(links, "a", "Следующий ›").href = cases[index+1].row.hash;
+    const visible = [...list.querySelectorAll(".case:not([hidden])")];
+    const index = visible.indexOf(current.row);
+    if (index > 0) add(links, "a", "‹ Предыдущий").href = visible[index - 1].hash;
+    if (index >= 0 && visible[index + 1]) add(links, "a", "Следующий ›").href = visible[index + 1].hash;
     add(detail, "h1", name);
     const meta = add(detail, "header");
     add(meta, "span", status, state);
