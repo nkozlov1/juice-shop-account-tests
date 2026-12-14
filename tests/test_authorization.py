@@ -23,10 +23,10 @@ def test_a01_registration(page, account, step):
     with step("Заполнить форму регистрации и перейти на страницу входа"):
         register(page, account)
     with step("Проверить уведомление об успешной регистрации"):
-        confirmation = page.locator("mat-snack-bar-container")
-        expect(confirmation, "Магазин должен подтвердить создание аккаунта").to_contain_text(
-            "Registration completed successfully. You can now log in."
+        confirmation = page.locator("mat-snack-bar-container").filter(
+            has_text="Registration completed successfully. You can now log in."
         )
+        expect(confirmation, "Магазин должен подтвердить создание аккаунта").to_be_visible()
     with step("Войти с данными нового покупателя"):
         login(page, account)
     with step("Проверить почту нового покупателя в меню"):
