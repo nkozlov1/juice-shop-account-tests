@@ -84,14 +84,6 @@ def select_card(page: Page) -> None:
     page.get_by_role("button", name="Proceed to review").click()
 
 
-def wallet_balance(page: Page) -> Decimal:
-    balance = page.locator("app-wallet .confirmation")
-    expect(balance, "Кошелёк должен показать загруженный баланс").to_have_text(
-        re.compile(r"^\s*-?\d+\.\d{2}\s*$")
-    )
-    return Decimal(balance.inner_text())
-
-
 @pytest.mark.case("O01", "Сохранённые адрес и карта при оформлении")
 def test_o01_saved_address_and_card(page: Page, signed_in, step):
     with step("Сохранить адрес и тестовую карту"):
@@ -118,12 +110,16 @@ def test_o01_saved_address_and_card(page: Page, signed_in, step):
 @pytest.mark.case("O02", "Пополнение кошелька тестовой картой")
 def test_o02_wallet_top_up(page: Page, signed_in, step):
     amount = Decimal("20")
+    balance = page.locator("app-wallet .confirmation")
     with step("Сохранить тестовую карту"):
         save_card(page)
 
     with step("Открыть кошелёк и записать начальный баланс"):
         open_menu_item(page, "Go to wallet page", ORDERS_MENU)
-        initial_balance = wallet_balance(page)
+        expect(balance, "Кошелёк должен показать загруженный баланс").to_have_text(
+            re.compile(r"^\s*-?\d+\.\d{2}\s*$")
+        )
+        initial_balance = Decimal(balance.inner_text())
 
     with step("Внести 20 и выбрать сохранённую тестовую карту"):
         page.get_by_label("Enter an amount").fill(str(amount))
@@ -132,9 +128,9 @@ def test_o02_wallet_top_up(page: Page, signed_in, step):
 
     with step("После возврата в кошелёк проверить увеличение баланса ровно на 20"):
         expect(page).to_have_url(re.compile(r"#/wallet$"))
-        actual = wallet_balance(page)
-        assert actual == initial_balance + amount, (
-            f"Начальный баланс: {initial_balance}; ожидалось: {initial_balance + amount}; получено: {actual}"
+        expected_balance = initial_balance + amount
+        expect(balance, f"Начальный баланс: {initial_balance}; внесено: {amount}").to_have_text(
+            f"{expected_balance:.2f}"
         )
 
 
