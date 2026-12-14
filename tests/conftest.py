@@ -1,10 +1,10 @@
 """Изоляция пользователей и шаги в отчёте pytest-html."""
 
+import json
 import sys
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from datetime import datetime
 from html import escape
-from itertools import count
 from pathlib import Path
 from time import perf_counter
 
@@ -12,6 +12,8 @@ import pytest
 import pytest_html
 from playwright.sync_api import Page
 
+from tests import reporting
+from tests.reporting import CURRENT, Timeline, observe_actions
 from tests.shop import Account, login, register
 
 
@@ -34,32 +36,40 @@ def page(context, base_url) -> Page:
 @pytest.fixture
 def step(request, page):
     """Единая нумерация подготовки и действий теста в HTML, JUnit и Trace Viewer."""
-    numbers = count(1)
+    numbers = [0]
+    timeline = request.config.stash.get(CURRENT, None)
     tracing = page.context.tracing
 
     @contextmanager
     def group(title, location):
+        numbers[-1] += 1
+        title = ".".join(map(str, numbers)) + ". " + title
+        numbers.append(0)
         tracing.group(title, location=location)
         started = perf_counter()
         status = "Ошибка"
         try:
-            yield
+            with (
+                timeline.section(title, location["file"], location["line"])
+                if timeline
+                else nullcontext()
+            ):
+                yield
             status = "Пройдено"
         except pytest.skip.Exception:
             status = "Пропущено"
             raise
         finally:
+            numbers.pop()
             ms = round((perf_counter() - started) * 1000)
-            source = f"{Path(location['file']).name}:{location['line']}"
             request.node.user_properties.append(("step", f"{title} — {status} — {ms} мс"))
-            request.node.stash.setdefault(STEPS, []).append((title, status, ms, source))
             tracing.group_end()
 
     def record(title: str):
         # Привязываем группу к строке with step(...) в сценарии, а не к contextlib.
         caller = sys._getframe(1)
         location = {"file": caller.f_code.co_filename, "line": caller.f_lineno}
-        return group(f"{next(numbers)}. {title}", location)
+        return group(title, location)
 
     return record
 
@@ -83,12 +93,50 @@ def signed_in(page: Page, registered: Account, step) -> Account:
     return registered
 
 
-STEPS = pytest.StashKey[list[tuple[str, str, int, str]]]()
 START = pytest.StashKey[float]()
+
+
+@pytest.hookimpl(wrapper=True, tryfirst=True)
+def pytest_runtest_protocol(item):
+    if not item.config.getoption("htmlpath"):
+        return (yield)
+    timeline = Timeline()
+    item.config.stash[CURRENT] = timeline
+    try:
+        with observe_actions(timeline):
+            return (yield)
+    finally:
+        del item.config.stash[CURRENT]
+
+
+def phase(item, title):
+    timeline = item.config.stash.get(CURRENT, None)
+    return timeline.section(title) if timeline else nullcontext()
+
+
+@pytest.hookimpl(wrapper=True, tryfirst=True)
+def pytest_runtest_setup(item):
+    with phase(item, "Подготовка"):
+        return (yield)
+
+
+@pytest.hookimpl(wrapper=True, tryfirst=True)
+def pytest_runtest_call(item):
+    with phase(item, "Выполнение теста"):
+        return (yield)
+
+
+@pytest.hookimpl(wrapper=True, tryfirst=True)
+def pytest_runtest_teardown(item):
+    with phase(item, "Завершение"):
+        return (yield)
 
 
 def pytest_configure(config):
     config.stash[START] = perf_counter()
+    # Сессионные фикстуры создаются вне области tests/conftest.py.
+    if not config.pluginmanager.is_registered(reporting):
+        config.pluginmanager.register(reporting)
 
 
 def pytest_html_duration_format(duration):
@@ -113,18 +161,13 @@ def pytest_runtest_makereport(item, call):
     case = item.get_closest_marker("case")
     if case:
         report.case_title = " · ".join(case.args)
-    if report.when == "call" or (report.when == "setup" and not report.passed):
-        steps = item.stash.get(STEPS, [])
-        if steps:
-            rows = "".join(
-                f'<li data-ms="{ms}"><span>{escape(title)}</span> '
-                f"<small>{escape(source)}</small> <b>{status}</b> <time>{ms} мс</time></li>"
-                for title, status, ms, source in steps
-            )
-            report.extras = [
-                *getattr(report, "extras", []),
-                pytest_html.extras.html(f'<ul class="steps">{rows}</ul>'),
-            ]
+    timeline = item.config.stash.get(CURRENT, None)
+    if timeline and report.when == "teardown":
+        tree = escape(json.dumps(timeline.events, ensure_ascii=False))
+        report.extras = [
+            *getattr(report, "extras", []),
+            pytest_html.extras.html(f'<template class="timeline">{tree}</template>'),
+        ]
     return report
 
 

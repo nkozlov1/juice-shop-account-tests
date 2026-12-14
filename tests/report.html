@@ -23,32 +23,53 @@ body.overview > :not(#account-report), body:not(.overview) > #account-report { d
 #account-report .suite > summary { background: #161b22; font-weight: 600; }
 #account-report .suite > summary::before { content: "›"; font: 20px/1 sans-serif; color: #9da7b3; align-self: center; }
 #account-report .suite[open] > summary::before { transform: rotate(90deg); }
-#account-report .case { border-top: 1px solid #30363d; }
-#account-report .case > summary:hover, #account-report .case[open] > summary { background: #161b22; }
+#account-report .case {
+  display: flex; gap: 10px; padding: 9px 12px; color: inherit; text-decoration: none; border-top: 1px solid #30363d;
+}
+#account-report [hidden] { display: none !important; }
+#account-report .case:hover { background: #161b22; }
 #account-report .case strong { font-size: 16px; font-weight: 600; }
 #account-report time { margin-left: auto; white-space: nowrap; flex-shrink: 0; }
 #account-report small { display: block; font-size: 14px; color: #9da7b3; margin-top: 2px; }
-#account-report a { color: #79c0ff; display: inline-block; margin-left: 14px; text-decoration: none; }
-#account-report a:hover { text-decoration: underline; }
+#account-report #detail a { color: #79c0ff; text-decoration: none; }
+#account-report #detail a:hover { text-decoration: underline; }
 #account-report .ok { color: #3fb950; }
 #account-report .bad { color: #ff7b72; }
 #account-report .other { color: #e3b341; }
-#account-report .steps { padding: 4px 16px 8px 36px; margin: 0; }
-#account-report li { display: grid; grid-template-columns: 14px 1fr 100px 70px; gap: 8px; align-items: center; padding: 7px 0; }
-#account-report li small { display: inline; font-size: 13px; margin-left: 6px; }
+#account-report .tools { display: flex; gap: 8px; flex-wrap: wrap; padding: 12px; }
+#account-report .tree { padding: 0 10px 10px; }
+#account-report .tree details { margin-left: 18px; }
+#account-report .tree > details { margin-left: 0; }
+#account-report .tree summary {
+  display: grid; grid-template-columns: 10px 14px minmax(0, 1fr) 92px 66px;
+  padding: 6px; gap: 7px; align-items: center; border-radius: 4px;
+}
+#account-report .tree summary::before { content: "›"; font-size: 18px; color: #9da7b3; }
+#account-report .tree details[open] > summary::before { transform: rotate(90deg); }
+#account-report .tree summary:only-child::before { visibility: hidden; }
+#account-report .tree summary:only-child { cursor: default; }
+#account-report .tree summary:hover { background: #1c2128; }
+#account-report .tree small { display: inline; margin-left: 6px; font-size: 13px; }
+#account-report .code { background: #161b22; border-radius: 6px; margin: 0 6px 6px 24px; padding: 8px 0; font: 13px/1.65 ui-monospace, monospace; }
+#account-report .code .active { background: #213146; box-shadow: inset 3px 0 #58a6ff; }
+#account-report .code .number { display: inline-block; width: 3em; color: #89939f; text-align: right; margin-right: 1em; }
+#account-report .code .keyword { color: #ff9a94; }
+#account-report .code .string { color: #a5d6ff; }
+#account-report #detail header { margin: 15px 0; }
+#account-report #detail h1 { margin-bottom: 0; }
 #account-report .track { height: 12px; border-radius: 3px; background: #1c2128; overflow: hidden; }
 #account-report .track i { display: block; height: 100%; background: #9e6037; min-width: 1px; }
 #account-report .evidence { margin: 8px 32px 16px; }
-#account-report .evidence summary { color: #79c0ff; display: list-item; }
 #account-report pre { white-space: pre-wrap; max-height: 360px; overflow: auto; }
 #account-report img { max-width: 100%; }
 @media (max-width: 660px) {
   #account-report { padding: 14px; }
   #account-report input { flex-basis: 100%; }
-  #account-report li { grid-template-columns: 12px minmax(0, 1fr) 58px; }
-  #account-report li small, #account-report a { display: block; margin-left: 0; }
+  #account-report .tree summary { grid-template-columns: 9px 12px minmax(0, 1fr) 54px; }
+  #account-report .tree details { margin-left: 6px; }
+  #account-report .tree small { display: block; margin-left: 0; }
   #account-report .track { display: none; }
-  #account-report .steps { padding-left: 14px; }
+  #account-report .tree { padding: 0 3px 8px; }
   #account-report .case strong { font-size: 14px; }
 }
 </style>
@@ -57,7 +78,8 @@ body.overview > :not(#account-report), body:not(.overview) > #account-report { d
     <header><span>{{run}}</span><button>Технический отчёт pytest</button></header>
     <h1></h1>
     <nav><input type="search" aria-label="Поиск по тестам" placeholder="Поиск по коду, тесту или шагу"></nav>
-    <div id="no-matches" hidden>Нет подходящих результатов</div>
+    <section id="list"><div id="no-matches" hidden>Нет подходящих результатов</div></section>
+    <section id="detail" hidden></section>
   </main>
 </template>
 <script>
@@ -89,91 +111,160 @@ document.addEventListener("DOMContentLoaded", () => {
     return ms < 1000 ? ms + " мс" : (ms / 1000).toFixed(2).replace(".", ",") + " с";
   }
 
-  function showSteps(row, content) {
-    const template = document.createElement("template");
-    template.innerHTML = content;
-    const steps = template.content.querySelector("ul.steps");
-    if (!steps) return;
-    const total = [...steps.children].reduce((sum, li) => sum + Number(li.dataset.ms), 0) || 1;
-    let elapsed = 0;
-    for (const li of steps.children) {
-      const ms = Number(li.dataset.ms);
-      const status = li.querySelector("b").textContent;
-      const title = li.querySelector("span");
-      title.append(li.querySelector("small"));
-      li.replaceChildren();
-      if (status !== "Пройдено") title.prepend(status + " · ");
-      mark(li, status === "Пройдено" ? "ok" : status === "Ошибка" ? "bad" : "other", status);
-      li.append(title);
-      const bar = add(add(li, "span", "", "track"), "i");
-      bar.style.marginLeft = elapsed / total * 100 + "%";
-      bar.style.width = ms / total * 100 + "%";
-      elapsed += ms;
-      add(li, "time", duration(ms));
+  function showSource(parent, event) {
+    const pre = add(parent, "pre", "", "code");
+    for (const [number, text] of event.lines) {
+      const row = add(pre, "div", "", number === event.line ? "active" : "");
+      add(row, "span", number, "number");
+      const tokens = text.split(/("[^"]*"|'[^']*'|\b(?:with|def|assert|return|if|else|for|in|as|yield)\b)/g);
+      tokens.forEach((token, i) => {
+        if (i % 2) add(row, "span", token, /^["']/.test(token) ? "string" : "keyword");
+        else row.append(token);
+      });
     }
-    row.append(steps);
   }
 
+  function showSteps(parent, events) {
+    if (!events.length) return;
+    const block = add(parent, "details", "", "suite");
+    block.open = true;
+    add(block, "summary", "Шаги теста");
+    const tools = add(block, "div", "", "tools");
+    const search = add(tools, "input");
+    search.type = "search";
+    search.placeholder = "Поиск по шагам и действиям";
+    search.setAttribute("aria-label", search.placeholder);
+    const tree = add(block, "div", "", "tree");
+    const total = Math.max(1, ...events.map(e => e.start + e.ms));
+    function branch(parent, event) {
+      const node = add(parent, "details");
+      node.open = event.state === "bad" || event.name === "Выполнение теста";
+      const head = add(node, "summary");
+      mark(head, event.state, {ok: "Пройдено", bad: "Ошибка", other: "Пропущено"}[event.state]);
+      const label = add(head, "span", event.name);
+      if (event.file) add(label, "small", event.file + ":" + event.line);
+      const bar = add(add(head, "span", "", "track"), "i");
+      bar.style.marginLeft = event.start / total * 100 + "%";
+      bar.style.width = event.ms / total * 100 + "%";
+      add(head, "time", duration(event.ms));
+      if (event.lines) showSource(node, event);
+      for (const child of event.children) branch(node, child);
+    }
+    for (const event of events) branch(tree, event);
+    const nodes = [...tree.querySelectorAll("details")].reverse();
+    const empty = add(tree, "div", "Шаги не найдены");
+    empty.hidden = true;
+    let expanded;
+    search.oninput = () => {
+      const query = search.value.toLowerCase().trim();
+      if (query && !expanded) expanded = new Set(nodes.filter(n => n.open));
+      for (const node of nodes) {
+        const match = node.firstChild.textContent.toLowerCase().includes(query);
+        const child = node.querySelector(":scope > details:not([hidden])");
+        node.hidden = !match && !child;
+        if (query && !node.hidden) node.open = true;
+        if (!query && expanded) node.open = expanded.has(node);
+      }
+      if (!query) expanded = null;
+      empty.hidden = nodes.some(n => !n.hidden);
+    };
+    for (const [label, open] of [["Развернуть всё", true], ["Свернуть всё", false]]) {
+      add(tools, "button", label).onclick = () => nodes.forEach(n => n.open = open);
+    }
+  }
+
+  const list = root.querySelector("#list");
+  const detail = root.querySelector("#detail");
+  const nav = root.querySelector("nav");
+  const heading = root.querySelector("h1");
   for (const result of Object.values(data.tests).flat()) {
     const line = document.createElement("tr");
     line.innerHTML = result.resultsTableRow.join("");
     const name = line.querySelector(".col-testId").textContent;
-    const group = suites[name.match(/^([APSDO])\d+ · /)?.[1]] || "Другие проверки";
+    const code = name.match(/^([APSDO])\d+(?= · )/)?.[0];
+    const group = suites[code?.[0]] || "Другие проверки";
     const state = result.result === "Passed" ? "ok" : ["Failed", "Error", "XPassed"].includes(result.result) ? "bad" : "other";
-    const row = document.createElement("details");
+    const row = document.createElement("a");
     row.className = "case";
-    row.open = state === "bad";
-    const summary = add(row, "summary");
-    mark(summary, state, labels[result.result] || result.result);
-    const info = add(summary, "span");
+    const key = code && !cases.some(c => c.key === code) ? code : "test-" + cases.length;
+    row.href = "#test=" + key;
+    const status = labels[result.result] || result.result;
+    mark(row, state, status);
+    const info = add(row, "span");
     add(info, "strong", name);
-    const source = add(info, "small", line.querySelector(".source")?.textContent || "");
-    if (state !== "ok") source.append(" · " + (labels[result.result] || result.result));
-    add(summary, "time", duration(parseInt(result.duration, 10)));
+    const source = line.querySelector(".source")?.textContent || "";
+    add(info, "small", state === "ok" ? source : source + " · " + status);
+    const elapsed = duration(parseInt(result.duration, 10));
+    add(row, "time", elapsed);
+    let events = [];
     for (const extra of result.extras) {
-      if (extra.format_type === "html") showSteps(row, extra.content);
-      if (extra.format_type === "url" && extra.name === "Trace") {
-        const link = add(source, "a", "Скачать трейс");
-        link.href = extra.content;
-        link.download = "";
-      }
-      if (extra.format_type === "image") {
-        const panel = add(row, "details", "", "evidence");
-        add(panel, "summary", "Скриншот");
-        const img = add(panel, "img");
-        img.alt = "Скриншот браузера";
-        img.src = extra.content;
-      }
+      if (extra.format_type !== "html") continue;
+      const template = document.createElement("template");
+      template.innerHTML = extra.content;
+      const tree = template.content.querySelector("template.timeline");
+      if (tree) events = JSON.parse(tree.content.textContent);
+    }
+    cases.push({key, group, state, name, row, events, status, source, elapsed, result});
+  }
+
+  function route() {
+    const current = cases.find(c => location.hash === "#test=" + c.key);
+    list.hidden = nav.hidden = heading.hidden = Boolean(current);
+    detail.hidden = !current;
+    detail.replaceChildren();
+    document.title = current ? current.name : data.title;
+    if (!current) return;
+    const {name, group, status, state, source, elapsed, events, result} = current;
+    const links = add(detail, "header");
+    add(links, "a", "← Все тесты").href = "#list";
+    add(links, "span", group);
+    const index = cases.indexOf(current);
+    if (index > 0) add(links, "a", "‹ Предыдущий").href = cases[index-1].row.hash;
+    if (index+1 < cases.length) add(links, "a", "Следующий ›").href = cases[index+1].row.hash;
+    add(detail, "h1", name);
+    const meta = add(detail, "header");
+    add(meta, "span", status, state);
+    add(meta, "span", source);
+    add(meta, "time", elapsed);
+    showSteps(detail, events);
+    for (const extra of result.extras) {
+      if (extra.format_type !== "image") continue;
+      const panel = add(detail, "details", "", "suite");
+      add(panel, "summary", "Скриншот");
+      const img = add(panel, "img");
+      img.alt = "Скриншот браузера";
+      img.src = extra.content;
     }
     if (state !== "ok" && result.log) {
-      const panel = add(row, "details", "", "evidence");
+      const panel = add(detail, "details", "", "suite");
       add(panel, "summary", "Диагностика pytest");
       const log = document.createElement("template");
       log.innerHTML = result.log;
-      add(panel, "pre", log.content.textContent);
+      add(panel, "pre", log.content.textContent, "evidence");
     }
-    cases.push({group, state, name, row});
+    window.scrollTo(0, 0);
   }
 
   cases.sort((a,b) => Number(b.state === "bad") - Number(a.state === "bad") || a.name.localeCompare(b.name));
   for (const group of [...Object.values(suites), "Другие проверки"]) {
     const entries = cases.filter(c => c.group === group);
     if (!entries.length) continue;
-    const section = add(root, "details", "", "suite");
+    const section = add(list, "details", "", "suite");
     section.open = true;
     add(section, "summary", group);
     for (const entry of entries) section.append(entry.row);
   }
 
-  const nav = root.querySelector("nav");
   const input = nav.querySelector("input");
   let selected = "";
   function filter() {
     const query = input.value.toLowerCase().trim();
-    for (const {row, group, state} of cases) {
-      row.hidden = (selected && state !== selected) || !(group + " " + row.textContent).toLowerCase().includes(query);
+    for (const {row, group, state, events} of cases) {
+      const matches = tree => tree.some(e => e.name.toLowerCase().includes(query) || matches(e.children));
+      row.hidden = (selected && state !== selected) ||
+        (!(group + " " + row.textContent).toLowerCase().includes(query) && !matches(events));
     }
-    for (const section of root.querySelectorAll(".suite")) {
+    for (const section of list.querySelectorAll(".suite")) {
       section.hidden = !section.querySelector(".case:not([hidden])");
     }
     root.querySelector("#no-matches").hidden = cases.some(c => !c.row.hidden);
@@ -201,5 +292,7 @@ document.addEventListener("DOMContentLoaded", () => {
   document.head.append(viewport);
   document.body.prepend(root, back);
   document.body.classList.add("overview");
+  window.addEventListener("hashchange", route);
+  route();
 });
 </script>
