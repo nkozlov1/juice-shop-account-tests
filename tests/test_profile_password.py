@@ -1,5 +1,7 @@
 """Профиль покупателя и смена пароля в Juice Shop."""
 
+from base64 import b64decode
+
 import pytest
 from playwright.sync_api import Page, expect
 
@@ -42,6 +44,33 @@ def test_p02_save_username(page: Page, signed_in: Account, step) -> None:
 
     with step("Обновить страницу и сверить имя под аватаром и в поле ввода"):
         check_saved_name(page, name)
+
+
+@pytest.mark.case("P03", "Сохранение загруженного аватара")
+def test_p03_upload_avatar(page: Page, signed_in: Account, step) -> None:
+    png = b64decode(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNg1Y0HAADMAJLhyRL/AAAAAElFTkSuQmCC"
+    )
+    with step("Открыть профиль и запомнить исходный аватар"):
+        open_profile(page)
+        avatar = page.get_by_role("img", name="profile picture", exact=True)
+        initial_src = avatar.get_attribute("src")
+        assert initial_src, "У исходного аватара нет пути"
+
+    with step("Загрузить PNG размером 1 × 1 и проверить смену аватара"):
+        page.get_by_label("Input for selecting the profile picture").set_input_files(
+            {"name": "avatar.png", "mimeType": "image/png", "buffer": png}
+        )
+        page.get_by_role("button", name="Button to upload the profile picture").click()
+        expect(avatar).not_to_have_attribute("src", initial_src)
+        saved_src = avatar.get_attribute("src")
+        assert saved_src, "После загрузки нет пути к аватару"
+
+    with step("Обновить профиль и проверить путь и исходную ширину изображения"):
+        page.reload()
+        expect(avatar).to_have_attribute("src", saved_src)
+        expect(avatar).to_be_visible()
+        expect(avatar).to_have_js_property("naturalWidth", 1)
 
 
 @pytest.mark.case("P04", "Повторная смена имени в одном профиле")
