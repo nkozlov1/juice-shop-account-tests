@@ -5,16 +5,13 @@ from datetime import datetime, timezone
 from html import escape, unescape
 from pathlib import Path
 
-if __package__:
-    from .failure_details import describe_failure
-else:
-    from failure_details import describe_failure
-
 
 def public_step(step):
     result = {key: step[key] for key in ("name", "state", "ms", "start")}
     if "file" in step:
         result.update(file=step["file"], line=step["line"])
+    if step["state"] == "bad" and step.get("expected") and step.get("actual"):
+        result.update(expected=step["expected"], actual=step["actual"])
     result["children"] = [public_step(child) for child in step["children"]]
     return result
 
@@ -53,13 +50,7 @@ def read_suite(path, suite):
             raise ValueError(f"Пустой список шагов в {path}")
         phases = [{"result": row["result"], "duration": row["duration"]} for row in rows]
         events = [public_step(step) for step in steps]
-        failures = iter(row for row in rows if row["result"] in {"Failed", "Error"})
-        for event in events:
-            if event["name"] == "Выполнение теста":
-                executed = True
-            if event["state"] == "bad":
-                failure = next(failures, {})
-                describe_failure(event, unescape(failure.get("log", "")), title)
+        executed = executed or any(event["name"] == "Выполнение теста" for event in events)
         phases[0].update(title=title, source=f"{suite}.py", events=events)
         yield phases
 

@@ -12,7 +12,6 @@ import pytest
 import pytest_html
 from playwright.sync_api import Page
 
-from scripts.failure_details import describe_failure
 from tests import reporting
 from tests.reporting import CURRENT, Timeline, observe_actions
 from tests.shop import Account, login, register
@@ -42,7 +41,8 @@ def step(request, page):
     tracing = page.context.tracing
 
     @contextmanager
-    def group(title, location):
+    def group(title, location, expected):
+        result = reporting.StepResult(expected or title)
         numbers[-1] += 1
         title = ".".join(map(str, numbers)) + ". " + title
         numbers.append(0)
@@ -51,11 +51,11 @@ def step(request, page):
         status = "Ошибка"
         try:
             with (
-                timeline.section(title, location["file"], location["line"])
+                timeline.section(title, location["file"], location["line"], result=result)
                 if timeline
                 else nullcontext()
             ):
-                yield
+                yield result
             status = "Пройдено"
         except pytest.skip.Exception:
             status = "Пропущено"
@@ -66,11 +66,11 @@ def step(request, page):
             request.node.user_properties.append(("step", f"{title} — {status} — {ms} мс"))
             tracing.group_end()
 
-    def record(title: str):
+    def record(title: str, *, expected: str | None = None):
         # Привязываем группу к строке with step(...) в сценарии, а не к contextlib.
         caller = sys._getframe(1)
         location = {"file": caller.f_code.co_filename, "line": caller.f_lineno}
-        return group(title, location)
+        return group(title, location, expected)
 
     return record
 
@@ -163,8 +163,6 @@ def pytest_runtest_makereport(item, call):
     if case:
         report.case_title = " · ".join(case.args)
     timeline = item.config.stash.get(CURRENT, None)
-    if timeline and report.failed and timeline.events and call.excinfo:
-        describe_failure(timeline.events[-1], call.excinfo.exconly(), getattr(report, "case_title", ""))
     if timeline and report.when == "teardown":
         tree = escape(json.dumps(timeline.events, ensure_ascii=False))
         report.extras = [

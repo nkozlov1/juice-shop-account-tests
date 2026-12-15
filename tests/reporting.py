@@ -5,6 +5,7 @@ import re
 import sys
 import warnings
 from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 from time import perf_counter
 
@@ -48,12 +49,19 @@ def source(file, line):
     return {"file": str(path.relative_to(TESTS)), "line": line, "lines": lines}
 
 
+@dataclass
+class StepResult:
+    expected: str
+    actual: str | None = None
+
+
 class Timeline:
     def __init__(self):
         self.started = perf_counter()
         self.events = []
         self.parents = []
         self.calls = {}
+        self.last_error = None
 
     def begin(self, name, file=None, line=None):
         target = self.parents[-1]["children"] if self.parents else self.events
@@ -70,7 +78,7 @@ class Timeline:
         event.update(ms=self.now() - event["start"], state=state)
 
     @contextmanager
-    def section(self, name, file=None, line=None):
+    def section(self, name, file=None, line=None, *, result=None):
         event = self.begin(name, file, line)
         self.parents.append(event)
         state = "bad"
@@ -80,8 +88,19 @@ class Timeline:
         except pytest.skip.Exception:
             state = "other"
             raise
+        except Exception as error:
+            if error is not self.last_error:
+                self.last_error = error
+                result = result or StepResult(name)
+                actual = f"Ошибка {type(error).__name__}"
+                if event["children"] and event["children"][-1]["state"] == "bad":
+                    actual += f" при выполнении {event['children'][-1]['name'].split(' · ')[-1]}"
+                event.update(expected=result.expected, actual=result.actual or actual)
+            raise
         finally:
             self.parents.pop()
+            if not self.parents:
+                self.last_error = None
             self.finish(event, state)
 
     def entered(self, code, offset):
