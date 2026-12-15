@@ -59,6 +59,8 @@ body.overview > :not(#account-report), body:not(.overview) > #account-report { d
 #account-report #detail h1 { margin-bottom: 0; }
 #account-report .track { height: 12px; border-radius: 3px; background: #1c2128; overflow: hidden; }
 #account-report .track i { display: block; height: 100%; background: #9e6037; min-width: 1px; }
+#account-report .comparison { margin: 4px 0 10px 24px; padding: 8px 12px; background: #161b22; border-radius: 6px; }
+#account-report .comparison strong { display: inline-block; min-width: 100px; color: #9da7b3; }
 #account-report .evidence { margin: 8px 32px 16px; }
 #account-report pre { white-space: pre-wrap; max-height: 360px; overflow: auto; }
 #account-report img { max-width: 100%; }
@@ -147,6 +149,14 @@ document.addEventListener("DOMContentLoaded", () => {
       bar.style.marginLeft = event.start / total * 100 + "%";
       bar.style.width = event.ms / total * 100 + "%";
       add(head, "time", duration(event.ms));
+      if (event.expected && event.actual) {
+        const panel = add(node, "div", "", "comparison");
+        for (const [label, value] of [["Ожидалось", event.expected], ["Получено", event.actual]]) {
+          const row = add(panel, "div");
+          add(row, "strong", label);
+          add(row, "span", value);
+        }
+      }
       if (event.lines) showSource(node, event);
       for (const child of event.children) branch(node, child);
     }

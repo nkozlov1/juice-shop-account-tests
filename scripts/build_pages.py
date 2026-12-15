@@ -14,6 +14,27 @@ def public_step(step):
     return result
 
 
+def add_pickup_details(call, log):
+    message = unescape(log)
+    if (
+        "Ожидалось: 'Thank you for using our convenient recycling service. We will pick up"
+        not in message
+    ):
+        return
+    if (
+        "получено: 'Thank you for using our eco-friendly recycling self-service. "
+        "We will send you a pomace recycling box asap.';" in message
+    ):
+        actual = "Магазин подтвердил отправку коробки"
+    elif "получено: '<уведомление не появилось>';" in message:
+        actual = "Уведомление не появилось"
+    else:
+        return
+    failed = next((step for step in reversed(call["children"]) if step["state"] == "bad"), None)
+    if failed:
+        failed.update(expected="Подтверждение вывоза 150 л на выбранную дату", actual=actual)
+
+
 def read_suite(path, suite):
     exit_code = path.with_name("exit-code.txt").read_text(encoding="utf-8").strip()
     if exit_code not in {"0", "1"}:
@@ -26,6 +47,7 @@ def read_suite(path, suite):
     if not tests or not all(tests.values()):
         raise ValueError(f"Нет результатов тестов в {path}")
 
+    executed = False
     for rows in tests.values():
         first = rows[0]
         title = unescape(first["testId"])
@@ -46,8 +68,17 @@ def read_suite(path, suite):
         if not steps:
             raise ValueError(f"Пустой список шагов в {path}")
         phases = [{"result": row["result"], "duration": row["duration"]} for row in rows]
-        phases[0].update(title=title, source=f"{suite}.py", events=[public_step(step) for step in steps])
+        events = [public_step(step) for step in steps]
+        call = next((event for event in events if event["name"] == "Выполнение теста"), None)
+        if call:
+            executed = True
+            if title.startswith("O04 · ") and first["result"] == "Failed" and call["state"] == "bad":
+                add_pickup_details(call, first.get("log", ""))
+        phases[0].update(title=title, source=f"{suite}.py", events=events)
         yield phases
+
+    if not executed:
+        raise ValueError(f"{suite} — ни один тест не дошёл до выполнения, отчёт не публикуется")
 
 
 def build():
