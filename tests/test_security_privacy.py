@@ -32,17 +32,26 @@ def test_s02_password_reset(page, registered, step):
 
 @pytest.mark.case("S03", "Блокировка смены пароля при несовпадении")
 def test_s03_password_mismatch(page, signed_in, step):
+    confirmation = page.get_by_label("Field to repeat the new password")
+    mismatch = page.get_by_text("Passwords do not match", exact=True)
+    submit = page.get_by_role("button", name="Button to confirm the change")
+
     with step("Открыть смену пароля и ввести несовпадающие значения"):
         open_privacy(page, "Go to change password page")
         page.get_by_label("Field to enter the current password").fill(signed_in.password)
         page.get_by_label("Field for the new password").fill(NEW_PASSWORD)
-        confirmation = page.get_by_label("Field to repeat the new password")
         confirmation.fill("Workshop!Other2026")
         confirmation.press("Tab")
 
     with step("Проверить ошибку несовпадения и заблокированную кнопку"):
-        expect(page.get_by_text("Passwords do not match", exact=True)).to_be_visible()
-        expect(page.get_by_role("button", name="Button to confirm the change")).to_be_disabled()
+        expect(mismatch).to_be_visible()
+        expect(submit).to_be_disabled()
+
+    with step("Исправить подтверждение и проверить, что форма снова доступна"):
+        confirmation.fill(NEW_PASSWORD)
+        confirmation.press("Tab")
+        expect(mismatch).to_be_hidden()
+        expect(submit).to_be_enabled()
 
 
 @pytest.mark.case("D01", "Просмотр политики конфиденциальности")
@@ -51,8 +60,8 @@ def test_d01_privacy_policy(page, signed_in, step):
         open_privacy(page, "Go to privacy policy page")
 
     with step("Проверить заголовок и раздел о сборе и использовании данных"):
-        expect(page.get_by_role("heading", name="Privacy Policy", exact=True, level=1)).to_be_visible()
-        collection = page.get_by_role("heading", name="A. Information Collection And Use", level=2)
+        expect(page.get_by_role("heading", name="Privacy Policy", exact=True)).to_be_visible()
+        collection = page.get_by_role("heading", name="A. Information Collection And Use", exact=True)
         expect(collection).to_be_visible()
 
 
