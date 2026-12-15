@@ -101,7 +101,10 @@ def test_o01_saved_address_and_card(page: Page, signed_in, step):
         choose_address_and_delivery(page, street)
         select_card(page)
 
-    with step("Проверить адрес и карту на странице проверки заказа"):
+    with step(
+        "Проверить адрес и карту на странице проверки заказа",
+        expected="В заказе видны сохранённый адрес и последние цифры выбранной карты",
+    ):
         expect(page.get_by_text("Order Summary", exact=True)).to_be_visible()
         expect(page.get_by_text(street, exact=False)).to_be_visible()
         expect(page.get_by_text(re.compile(rf"Card ending in.*{CARD_LAST_DIGITS}$"))).to_be_visible()
@@ -126,7 +129,10 @@ def test_o02_wallet_top_up(page: Page, signed_in, step):
         page.get_by_role("button", name="Button to continue to payment").click()
         select_card(page)
 
-    with step("После возврата в кошелёк проверить увеличение баланса ровно на 20"):
+    with step(
+        "После возврата в кошелёк проверить увеличение баланса ровно на 20",
+        expected="Открыт кошелёк, баланс увеличился на сумму пополнения",
+    ):
         expect(page).to_have_url(re.compile(r"#/wallet$"))
         expected_balance = initial_balance + amount
         expect(balance, f"Начальный баланс: {initial_balance}; внесено: {amount}").to_have_text(
@@ -154,7 +160,10 @@ def test_o03_order_history(page: Page, signed_in, step):
         # У hash-маршрута Angular параметры находятся после символа #.
         order_id = parse_qs(urlsplit(urlsplit(href).fragment).query)["id"][0]
 
-    with step("Найти в истории тот же заказ и проверить товар внутри него"):
+    with step(
+        "Найти в истории тот же заказ и проверить товар внутри него",
+        expected="В истории есть заказ с тем же номером и выбранным товаром",
+    ):
         open_menu_item(page, "Go to order history page", ORDERS_MENU)
         order_number = page.get_by_text(f"#{order_id}", exact=True)
         order = page.locator("app-order-history .table-container").filter(has=order_number)
@@ -162,16 +171,30 @@ def test_o03_order_history(page: Page, signed_in, step):
         expect(order.get_by_role("cell", name=APPLE_JUICE, exact=True)).to_be_visible()
 
 
+def describe_pickup_failure(status: int, notification: str | None) -> str:
+    if status != 201:
+        return f"При отправке заявки магазин вернул HTTP {status} вместо 201"
+    if not notification:
+        return "Уведомление не появилось"
+    if notification == (
+        "Thank you for using our eco-friendly recycling self-service. "
+        "We will send you a pomace recycling box asap."
+    ):
+        return "Магазин подтвердил отправку коробки"
+    return "Уведомление не подтверждает вывоз на выбранную дату"
+
+
 @pytest.mark.case("O04", "Заявка на вывоз 150 литров на выбранную дату")
 def test_o04_recycling_pickup(page: Page, signed_in, step):
+    quantity = 150
     with step("Сохранить адрес для вывоза"):
         street = save_address(page)
 
-    with step("Заполнить заявку на 150 л, выбрать адрес, вывоз и дату через неделю"):
+    with step(f"Заполнить заявку на {quantity} л, выбрать адрес, вывоз и дату через неделю"):
         open_menu_item(page, "Go to recycling page", ORDERS_MENU)
         pickup_date = date.today() + timedelta(days=7)
         input_date = f"{pickup_date.month}/{pickup_date.day}/{pickup_date.year}"
-        page.get_by_label("Quantity", exact=True).fill("150")
+        page.get_by_label("Quantity", exact=True).fill(str(quantity))
         address = page.get_by_role("row").filter(has_text=street)
         address.get_by_text(street, exact=False).click()
         expect(address.get_by_role("radio")).to_be_checked()
@@ -191,7 +214,10 @@ def test_o04_recycling_pickup(page: Page, signed_in, step):
             page.get_by_role("button", name="Submit", exact=True).click()
         response = submitted.value
 
-    with step("Проверить создание заявки и подтверждение вывоза на выбранную дату"):
+    with step(
+        "Проверить создание заявки и подтверждение вывоза на выбранную дату",
+        expected=f"Подтверждение вывоза {quantity} л на выбранную дату",
+    ) as result:
         sent_pickup = response.request.post_data_json.get("isPickUp")
         returned_pickup = response.json().get("data", {}).get("isPickup") if response.ok else None
         prefix = "Thank you for using our convenient recycling service. We will pick up your pomace on "
@@ -199,7 +225,7 @@ def test_o04_recycling_pickup(page: Page, signed_in, step):
         try:
             actual = notification.inner_text(timeout=5_000).strip()
         except TimeoutError:
-            actual = "<уведомление не появилось>"
+            actual = None
         # Магазин может показать дату в формате поля либо сериализовать местную полночь в UTC.
         pickup_utc = datetime.combine(pickup_date, time.min).astimezone(timezone.utc)
         expected_dates = (
@@ -213,4 +239,7 @@ def test_o04_recycling_pickup(page: Page, signed_in, step):
             f"HTTP: {response.status}; isPickUp в запросе: {sent_pickup!r}; "
             f"isPickup в ответе: {returned_pickup!r}"
         )
-        assert response.status == 201 and actual in expected, evidence
+        confirmed = response.status == 201 and actual in expected
+        if not confirmed:
+            result.actual = describe_pickup_failure(response.status, actual)
+        assert confirmed, evidence

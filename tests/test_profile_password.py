@@ -31,7 +31,10 @@ def test_p01_profile_details(page: Page, signed_in: Account, step) -> None:
         open_profile(page)
         expect(page.get_by_role("heading", name="User Profile", exact=True)).to_be_visible()
 
-    with step("Сверить почту и роль с данными зарегистрированного покупателя"):
+    with step(
+        "Сверить почту и роль с данными зарегистрированного покупателя",
+        expected="В профиле указаны почта текущего покупателя и роль customer",
+    ):
         expect(page.get_by_label("Disabled - Text field for the email")).to_have_value(signed_in.email)
         expect(page.get_by_label("Disabled - Text field for the role")).to_have_value("customer")
 
@@ -43,7 +46,10 @@ def test_p02_save_username(page: Page, signed_in: Account, step) -> None:
         open_profile(page)
         save_username(page, name)
 
-    with step("Обновить страницу и сверить имя под аватаром и в поле ввода"):
+    with step(
+        "Обновить страницу и сверить имя под аватаром и в поле ввода",
+        expected="После обновления новое имя видно под аватаром и в поле имени",
+    ):
         check_saved_name(page, name)
 
 
@@ -67,7 +73,10 @@ def test_p03_upload_avatar(page: Page, signed_in: Account, step) -> None:
         saved_src = avatar.get_attribute("src")
         assert saved_src, "После загрузки нет пути к аватару"
 
-    with step("Обновить профиль и проверить путь и исходную ширину изображения"):
+    with step(
+        "Обновить профиль и проверить путь и исходную ширину изображения",
+        expected="Виден загруженный аватар с исходной шириной 1 пиксель",
+    ):
         page.reload()
         expect(avatar).to_have_attribute("src", saved_src)
         expect(avatar).to_be_visible()
@@ -85,7 +94,10 @@ def test_p04_replace_username(page: Page, signed_in: Account, step) -> None:
     with step("Заменить первое имя вторым"):
         save_username(page, second_name)
 
-    with step("Обновить профиль и убедиться, что осталось только второе имя"):
+    with step(
+        "Обновить профиль и убедиться, что осталось только второе имя",
+        expected="Под аватаром и в поле имени отображается только последнее имя",
+    ):
         check_saved_name(page, second_name)
         expect(page.get_by_role("article").get_by_text(first_name, exact=True)).to_have_count(0)
 
@@ -104,7 +116,7 @@ def test_s01_change_password(page: Page, signed_in: Account, step) -> None:
     with step("Указать текущий пароль и дважды ввести новый пароль"):
         submit_password_change(page, current=signed_in.password, new=updated.password)
 
-    with step("Проверить подтверждение смены пароля"):
+    with step("Проверить подтверждение смены пароля", expected="Магазин подтвердил смену пароля"):
         expect(page.get_by_role("status")).to_have_text("Your password was successfully changed.")
 
     with step("Выйти и войти с новым паролем"):
@@ -120,7 +132,7 @@ def test_s04_incorrect_current_password(page: Page, signed_in: Account, step) ->
     with step("Указать неверный текущий пароль и два одинаковых новых значения"):
         submit_password_change(page, current="Incorrect!2026", new="Updated!2026")
 
-    with step("Проверить ошибку текущего пароля"):
+    with step("Проверить ошибку текущего пароля", expected="Магазин сообщил о неверном текущем пароле"):
         expect(page.get_by_role("alert")).to_have_text("Current password is not correct.")
 
     with step("Выйти и проверить, что исходный пароль продолжает действовать"):
