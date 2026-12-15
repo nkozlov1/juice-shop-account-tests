@@ -76,7 +76,12 @@ jobs:
         timeout-minutes: 5
         env:
           SUITE: ${{ matrix.suite }}
-        run: python -m pytest "tests/${SUITE}.py"
+        run: |
+          mkdir -p reports
+          code=0
+          python -m pytest "tests/${SUITE}.py" || code=$?
+          echo "$code" > reports/exit-code.txt
+          exit "$code"
       - name: Сохранить отчёт и доказательства падений
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -86,3 +91,46 @@ jobs:
             reports/
             test-results/
           retention-days: 14
+
+  report:
+    needs: [quality, ui]
+    if: >-
+      !cancelled() && needs.quality.result == 'success' &&
+      (needs.ui.result == 'success' || needs.ui.result == 'failure')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: test_*-report
+          path: artifacts
+      - name: Собрать общий отчёт по всем наборам
+        env:
+          SUITES: ${{ needs.quality.outputs.suites }}
+          PAGES_DIR: ${{ runner.temp }}/report-site
+        run: python3 scripts/build_pages.py
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        with:
+          path: ${{ runner.temp }}/report-site
+
+  deploy:
+    needs: report
+    if: >-
+      !cancelled() && needs.report.result == 'success' &&
+      github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Опубликовать отчёт на GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346

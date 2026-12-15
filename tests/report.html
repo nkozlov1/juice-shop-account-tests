@@ -31,7 +31,7 @@ body.overview > :not(#account-report), body:not(.overview) > #account-report { d
 #account-report .case strong { font-size: 16px; font-weight: 600; }
 #account-report time { margin-left: auto; white-space: nowrap; flex-shrink: 0; }
 #account-report small { display: block; font-size: 14px; color: #9da7b3; margin-top: 2px; }
-#account-report #detail a { color: #79c0ff; text-decoration: none; }
+#account-report a { color: #79c0ff; text-decoration: none; }
 #account-report #detail a:hover { text-decoration: underline; }
 #account-report .ok { color: #3fb950; }
 #account-report .bad { color: #ff7b72; }
@@ -192,8 +192,8 @@ document.addEventListener("DOMContentLoaded", () => {
     if (!rows.length) continue;
     const result = caseResult(rows);
     const line = document.createElement("tr");
-    line.innerHTML = result.resultsTableRow.join("");
-    const title = line.querySelector(".col-testId").textContent;
+    if (result.resultsTableRow) line.innerHTML = result.resultsTableRow.join("");
+    const title = result.title ?? line.querySelector(".col-testId").textContent;
     const code = title.match(/^([APSDO])\d+(?= · )/)?.[0];
     const params = nodeid.match(/\[(.+)\]$/)?.[1];
     const name = code && params && params !== "chromium" ? title + " [" + params + "]" : title;
@@ -207,12 +207,12 @@ document.addEventListener("DOMContentLoaded", () => {
     mark(row, state, status);
     const info = add(row, "span");
     add(info, "strong", name);
-    const source = line.querySelector(".source")?.textContent || "";
+    const source = line.querySelector(".source")?.textContent || result.source;
     add(info, "small", state === "ok" ? source : source + " · " + status);
     const elapsed = duration(parseInt(result.duration, 10));
     add(row, "time", elapsed);
-    let events = [];
-    for (const extra of result.extras) {
+    let events = result.events || [];
+    for (const extra of result.extras || []) {
       if (extra.format_type !== "html") continue;
       const template = document.createElement("template");
       template.innerHTML = extra.content;
@@ -243,7 +243,7 @@ document.addEventListener("DOMContentLoaded", () => {
     add(meta, "span", source);
     add(meta, "time", elapsed);
     showSteps(detail, events);
-    for (const extra of result.extras) {
+    for (const extra of result.extras || []) {
       if (extra.format_type !== "image") continue;
       const panel = add(detail, "details", "", "suite");
       add(panel, "summary", "Скриншот");
@@ -298,15 +298,23 @@ document.addEventListener("DOMContentLoaded", () => {
     };
   }
   filter();
-  const back = document.createElement("button");
-  back.id = "back-to-report";
-  back.textContent = "← К сценариям";
-  back.onclick = root.querySelector("header button").onclick = () => document.body.classList.toggle("overview");
+  if (data.runUrl) {
+    const link = document.createElement("a");
+    link.href = data.runUrl;
+    link.textContent = "Запуск GitHub Actions ↗";
+    root.querySelector("header button").replaceWith(link);
+  } else {
+    const back = document.createElement("button");
+    back.id = "back-to-report";
+    back.textContent = "← К сценариям";
+    back.onclick = root.querySelector("header button").onclick = () => document.body.classList.toggle("overview");
+    document.body.prepend(back);
+  }
   const viewport = document.createElement("meta");
   viewport.name = "viewport";
   viewport.content = "width=device-width, initial-scale=1";
   document.head.append(viewport);
-  document.body.prepend(root, back);
+  document.body.prepend(root);
   document.body.classList.add("overview");
   window.addEventListener("hashchange", route);
   route();
