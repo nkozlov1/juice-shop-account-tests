@@ -12,6 +12,7 @@ import pytest
 import pytest_html
 from playwright.sync_api import Page
 
+from scripts.failure_details import describe_failure
 from tests import reporting
 from tests.reporting import CURRENT, Timeline, observe_actions
 from tests.shop import Account, login, register
@@ -162,6 +163,8 @@ def pytest_runtest_makereport(item, call):
     if case:
         report.case_title = " · ".join(case.args)
     timeline = item.config.stash.get(CURRENT, None)
+    if timeline and report.failed and timeline.events and call.excinfo:
+        describe_failure(timeline.events[-1], call.excinfo.exconly(), getattr(report, "case_title", ""))
     if timeline and report.when == "teardown":
         tree = escape(json.dumps(timeline.events, ensure_ascii=False))
         report.extras = [

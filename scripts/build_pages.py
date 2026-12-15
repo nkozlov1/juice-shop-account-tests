@@ -5,6 +5,11 @@ from datetime import datetime, timezone
 from html import escape, unescape
 from pathlib import Path
 
+if __package__:
+    from .failure_details import describe_failure
+else:
+    from failure_details import describe_failure
+
 
 def public_step(step):
     result = {key: step[key] for key in ("name", "state", "ms", "start")}
@@ -12,27 +17,6 @@ def public_step(step):
         result.update(file=step["file"], line=step["line"])
     result["children"] = [public_step(child) for child in step["children"]]
     return result
-
-
-def add_pickup_details(call, log):
-    message = unescape(log)
-    if (
-        "Ожидалось: 'Thank you for using our convenient recycling service. We will pick up"
-        not in message
-    ):
-        return
-    if (
-        "получено: 'Thank you for using our eco-friendly recycling self-service. "
-        "We will send you a pomace recycling box asap.';" in message
-    ):
-        actual = "Магазин подтвердил отправку коробки"
-    elif "получено: '<уведомление не появилось>';" in message:
-        actual = "Уведомление не появилось"
-    else:
-        return
-    failed = next((step for step in reversed(call["children"]) if step["state"] == "bad"), None)
-    if failed:
-        failed.update(expected="Подтверждение вывоза 150 л на выбранную дату", actual=actual)
 
 
 def read_suite(path, suite):
@@ -69,11 +53,13 @@ def read_suite(path, suite):
             raise ValueError(f"Пустой список шагов в {path}")
         phases = [{"result": row["result"], "duration": row["duration"]} for row in rows]
         events = [public_step(step) for step in steps]
-        call = next((event for event in events if event["name"] == "Выполнение теста"), None)
-        if call:
-            executed = True
-            if title.startswith("O04 · ") and first["result"] == "Failed" and call["state"] == "bad":
-                add_pickup_details(call, first.get("log", ""))
+        failures = iter(row for row in rows if row["result"] in {"Failed", "Error"})
+        for event in events:
+            if event["name"] == "Выполнение теста":
+                executed = True
+            if event["state"] == "bad":
+                failure = next(failures, {})
+                describe_failure(event, unescape(failure.get("log", "")), title)
         phases[0].update(title=title, source=f"{suite}.py", events=events)
         yield phases
 
